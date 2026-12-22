@@ -19,13 +19,21 @@ label{display:block;color:#aabbd0;font-size:13px;margin:12px 0 6px}
 input,select{width:100%;padding:13px;border-radius:9px;border:1px solid #344966;background:#0d1829;color:white;font-size:16px}
 button{border:0;border-radius:9px;padding:13px 16px;font-weight:bold;cursor:pointer}
 .add{width:100%;margin-top:16px;background:#1599e8;color:white}
+.secondary{background:#263a55;color:white;width:100%;margin-top:10px}
+.price{font-size:32px;font-weight:bold;color:#55c7ff;margin:8px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.metric{background:#0d1829;border-radius:9px;padding:12px}
+.metric small{display:block;color:#94a3b8;margin-bottom:6px}
+.metric strong{font-size:17px}
 .item{background:#0d1829;border:1px solid #344966;padding:14px;border-radius:10px;margin-top:10px}
 .item strong{color:#55c7ff;font-size:18px}
 .item small{display:block;color:#94a3b8;margin-top:7px}
 .actions{display:flex;gap:8px;margin-top:12px}
 .actions button{flex:1;background:#263a55;color:white}
 .actions .del{background:#713b42}
-.status{color:#fbbf24;font-size:13px}
+.status{font-size:13px;color:#fbbf24}
+.good{color:#4ade80}
+.bad{color:#fb7185}
 .empty{color:#94a3b8;text-align:center;padding:20px}
 footer{text-align:center;color:#64748b;font-size:12px;padding:20px}
 </style>
@@ -33,22 +41,32 @@ footer{text-align:center;color:#64748b;font-size:12px;padding:20px}
 <body>
 <header>
 <h1>FTMO PRICE ALERT</h1>
-<div class="sub">PRICE MONITORING SYSTEM · INDEPENDENT PRICE FEED</div>
+<div class="sub">LIVE PRICE MONITORING · INDEPENDENT PRICE FEED</div>
 </header>
+
 <main>
+<section class="panel">
+<h2>◉ GIÁ XAUUSD TRỰC TIẾP</h2>
+<div class="price" id="mid">Đang kết nối...</div>
+<div class="grid">
+ <div class="metric"><small>BID</small><strong id="bid">--</strong></div>
+ <div class="metric"><small>ASK</small><strong id="ask">--</strong></div>
+ <div class="metric"><small>SPREAD</small><strong id="spread">--</strong></div>
+ <div class="metric"><small>BIẾN ĐỘNG NGÀY</small><strong id="change">--</strong></div>
+</div>
+<p class="status" id="feedStatus">● Đang kết nối nguồn giá...</p>
+<div class="sub" id="updated">Chưa có dữ liệu</div>
+<button class="secondary" onclick="enableSound()">BẬT ÂM THANH & THÔNG BÁO</button>
+</section>
+
 <section class="panel">
 <h2>＋ TẠO CẢNH BÁO GIÁ</h2>
 <label>Sản phẩm</label>
 <select id="symbol">
 <option value="XAUUSD">XAUUSD - GOLD</option>
-<option value="XAGUSD">XAGUSD - SILVER</option>
-<option value="BTCUSD">BTCUSD - BITCOIN</option>
-<option value="USTEC">US100 - NASDAQ</option>
-<option value="US30">US30 - DOW JONES</option>
-<option value="USDJPY">USDJPY</option>
 </select>
 <label>Mức giá cần cảnh báo</label>
-<input id="price" type="number" step="any" placeholder="Ví dụ: 4350.00">
+<input id="price" type="number" step="any" placeholder="Ví dụ: 4500.00">
 <label>Điều kiện</label>
 <select id="condition">
 <option value="above">Giá chạm hoặc vượt lên</option>
@@ -64,63 +82,234 @@ footer{text-align:center;color:#64748b;font-size:12px;padding:20px}
 
 <section class="panel">
 <h2>TRẠNG THÁI HỆ THỐNG</h2>
-<p class="status" id="status">● Giao diện đã sẵn sàng</p>
-<p class="sub">Nguồn giá: Chưa kết nối</p>
-<p class="sub">Thông báo nền iPhone: Chưa cấu hình</p>
+<p class="status" id="systemStatus">● Đang khởi động...</p>
+<p class="sub">Nguồn giá: BiQuote / ScoreCM</p>
+<p class="sub">Chu kỳ kiểm tra: 5 giây</p>
+<p class="sub">Cảnh báo nền iPhone: Chưa cấu hình</p>
 </section>
 </main>
+
 <footer>FTMO PRICE ALERT · PERSONAL PRICE MONITOR</footer>
 
 <script>
+const API_URL = "https://biquote.io/api/XAUUSD";
+const POLL_INTERVAL = 5000;
+
 let alerts = JSON.parse(localStorage.getItem("ftmoAlerts") || "[]");
+let previousMid = null;
+let audioContext = null;
+let soundEnabled = false;
+let busy = false;
 
 function save(){
- localStorage.setItem("ftmoAlerts",JSON.stringify(alerts));
+ localStorage.setItem("ftmoAlerts", JSON.stringify(alerts));
  render();
 }
 
 function addAlert(){
- const symbol=document.getElementById("symbol").value;
- const price=parseFloat(document.getElementById("price").value);
- const condition=document.getElementById("condition").value;
- if(!Number.isFinite(price)||price<=0){
+ const symbol = document.getElementById("symbol").value;
+ const price = Number(document.getElementById("price").value);
+ const condition = document.getElementById("condition").value;
+
+ if(!Number.isFinite(price) || price <= 0){
   alert("Vui lòng nhập mức giá hợp lệ.");
   return;
  }
- alerts.push({id:Date.now(),symbol,price,condition,enabled:true});
- document.getElementById("price").value="";
+
+ alerts.push({
+  id: Date.now(),
+  symbol,
+  price,
+  condition,
+  enabled: true,
+  fired: false
+ });
+
+ document.getElementById("price").value = "";
  save();
 }
 
 function toggleAlert(id){
- const a=alerts.find(x=>x.id===id);
- if(a){a.enabled=!a.enabled;save();}
+ const a = alerts.find(x => x.id === id);
+ if(a){
+  a.enabled = !a.enabled;
+  a.fired = false;
+  save();
+ }
 }
 
 function deleteAlert(id){
- alerts=alerts.filter(x=>x.id!==id);
+ alerts = alerts.filter(x => x.id !== id);
  save();
 }
 
 function render(){
- const box=document.getElementById("alerts");
+ const box = document.getElementById("alerts");
+
  if(!alerts.length){
-  box.innerHTML='<div class="empty">Chưa có cảnh báo nào.</div>';
+  box.innerHTML = '<div class="empty">Chưa có cảnh báo nào.</div>';
   return;
  }
- box.innerHTML=alerts.map(a=>`
- <div class="item">
- <strong>${a.symbol}</strong>
- <div>Mức giá: ${a.price}</div>
- <small>${a.condition==="above"?"Chạm hoặc vượt lên":"Chạm hoặc xuống dưới"} · ${a.enabled?"Đang bật":"Đang tắt"}</small>
- <div class="actions">
- <button onclick="toggleAlert(${a.id})">${a.enabled?"TẮT":"BẬT"}</button>
- <button class="del" onclick="deleteAlert(${a.id})">XÓA</button>
- </div>
- </div>`).join("");
+
+ box.innerHTML = alerts.map(a => `
+  <div class="item">
+   <strong>${a.symbol}</strong>
+   <div>Mức giá: ${Number(a.price).toLocaleString("en-US")}</div>
+   <small>
+    ${a.condition === "above" ? "Chạm hoặc vượt lên" : "Chạm hoặc xuống dưới"}
+    · ${a.enabled ? "Đang bật" : "Đang tắt"}
+    ${a.fired ? "· ĐÃ KÍCH HOẠT" : ""}
+   </small>
+   <div class="actions">
+    <button onclick="toggleAlert(${a.id})">${a.enabled ? "TẮT" : "BẬT"}</button>
+    <button class="del" onclick="deleteAlert(${a.id})">XÓA</button>
+   </div>
+  </div>
+ `).join("");
+}
+
+async function enableSound(){
+ try{
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if(AudioCtx){
+   audioContext = new AudioCtx();
+   await audioContext.resume();
+   soundEnabled = true;
+   playBeep();
+  }
+
+  if("Notification" in window && Notification.permission === "default"){
+   await Notification.requestPermission();
+  }
+
+  alert("Đã bật âm thanh. Quyền thông báo: " +
+   (("Notification" in window) ? Notification.permission : "Không hỗ trợ"));
+ }catch(e){
+  alert("Không thể bật âm thanh: " + e.message);
+ }
+}
+
+function playBeep(){
+ if(!soundEnabled || !audioContext) return;
+
+ [0, 0.25, 0.5].forEach(delay => {
+  const osc = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  osc.connect(gain);
+  gain.connect(audioContext.destination);
+  osc.frequency.value = 880;
+  gain.gain.setValueAtTime(0.18, audioContext.currentTime + delay);
+  gain.gain.exponentialRampToValueAtTime(
+   0.001, audioContext.currentTime + delay + 0.16
+  );
+  osc.start(audioContext.currentTime + delay);
+  osc.stop(audioContext.currentTime + delay + 0.17);
+ });
+}
+
+function notifyAlert(a, current){
+ playBeep();
+
+ if("Notification" in window && Notification.permission === "granted"){
+  new Notification("FTMO PRICE ALERT", {
+   body: `${a.symbol} đã chạm mức ${a.price}. Giá hiện tại: ${current}`,
+   tag: "ftmo-" + a.id
+  });
+ }
+
+ document.getElementById("systemStatus").textContent =
+  `● Đã kích hoạt cảnh báo ${a.symbol} tại ${a.price}`;
+}
+
+function checkAlerts(current){
+ if(previousMid === null){
+  previousMid = current;
+  return;
+ }
+
+ alerts.forEach(a => {
+  if(!a.enabled || a.fired || a.symbol !== "XAUUSD") return;
+
+  const target = Number(a.price);
+  const crossedUp = previousMid < target && current >= target;
+  const crossedDown = previousMid > target && current <= target;
+
+  if((a.condition === "above" && crossedUp) ||
+     (a.condition === "below" && crossedDown)){
+   a.fired = true;
+   notifyAlert(a, current);
+  }
+ });
+
+ previousMid = current;
+ save();
+}
+
+async function loadPrice(){
+ if(busy) return;
+ busy = true;
+
+ try{
+  const response = await fetch(API_URL + "?_=" + Date.now(), {
+   cache: "no-store"
+  });
+
+  if(!response.ok) throw new Error("HTTP " + response.status);
+
+  const data = await response.json();
+
+  if(data.symbol !== "XAUUSD" || !Number.isFinite(Number(data.mid))){
+   throw new Error("Dữ liệu giá không hợp lệ");
+  }
+
+  const mid = Number(data.mid);
+  const bid = Number(data.bid);
+  const ask = Number(data.ask);
+
+  document.getElementById("mid").textContent =
+   mid.toFixed(3);
+  document.getElementById("bid").textContent =
+   bid.toFixed(3);
+  document.getElementById("ask").textContent =
+   ask.toFixed(3);
+  document.getElementById("spread").textContent =
+   Number(data.spread).toFixed(3);
+  document.getElementById("change").textContent =
+   Number(data.dayDiffPercent).toFixed(2) + "%";
+
+  const stale = data.stale === true;
+  const feed = document.getElementById("feedStatus");
+
+  if(stale){
+   feed.textContent = "● CẢNH BÁO: Dữ liệu giá đã cũ";
+   feed.className = "status bad";
+  }else{
+   feed.textContent = "● ĐANG NHẬN GIÁ TRỰC TIẾP";
+   feed.className = "status good";
+  }
+
+  document.getElementById("updated").textContent =
+   "Cập nhật: " + new Date(data.timestamp).toLocaleString("vi-VN");
+
+  document.getElementById("systemStatus").textContent =
+   stale ? "● Nguồn giá đang có dữ liệu cũ" : "● Hệ thống đang theo dõi XAUUSD";
+
+  if(!stale) checkAlerts(mid);
+
+ }catch(error){
+  document.getElementById("feedStatus").textContent =
+   "● LỖI KẾT NỐI: " + error.message;
+  document.getElementById("feedStatus").className = "status bad";
+  document.getElementById("systemStatus").textContent =
+   "● Chưa nhận được dữ liệu giá";
+ }finally{
+  busy = false;
+ }
 }
 
 render();
+loadPrice();
+setInterval(loadPrice, POLL_INTERVAL);
 </script>
 </body>
 </html>
