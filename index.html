@@ -1,0 +1,127 @@
+```html
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101827">
+<title>FTMO PRICE ALERT</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1220;color:#e5e7eb;font-family:Arial,sans-serif}
+header{padding:22px 18px;background:#111c2e;border-bottom:1px solid #26364e}
+h1{margin:0;color:#55c7ff;font-size:24px}
+.sub{color:#94a3b8;font-size:13px;margin-top:7px}
+main{max-width:760px;margin:auto;padding:18px}
+.panel{background:#142136;border:1px solid #293b55;border-radius:14px;padding:18px;margin-bottom:16px}
+h2{font-size:17px;margin:0 0 15px}
+label{display:block;color:#aabbd0;font-size:13px;margin:12px 0 6px}
+input,select{width:100%;padding:13px;border-radius:9px;border:1px solid #344966;background:#0d1829;color:white;font-size:16px}
+button{border:0;border-radius:9px;padding:13px 16px;font-weight:bold;cursor:pointer}
+.add{width:100%;margin-top:16px;background:#1599e8;color:white}
+.item{background:#0d1829;border:1px solid #344966;padding:14px;border-radius:10px;margin-top:10px}
+.item strong{color:#55c7ff;font-size:18px}
+.item small{display:block;color:#94a3b8;margin-top:7px}
+.actions{display:flex;gap:8px;margin-top:12px}
+.actions button{flex:1;background:#263a55;color:white}
+.actions .del{background:#713b42}
+.status{color:#fbbf24;font-size:13px}
+.empty{color:#94a3b8;text-align:center;padding:20px}
+footer{text-align:center;color:#64748b;font-size:12px;padding:20px}
+</style>
+</head>
+<body>
+<header>
+<h1>FTMO PRICE ALERT</h1>
+<div class="sub">PRICE MONITORING SYSTEM · INDEPENDENT PRICE FEED</div>
+</header>
+<main>
+<section class="panel">
+<h2>＋ TẠO CẢNH BÁO GIÁ</h2>
+<label>Sản phẩm</label>
+<select id="symbol">
+<option value="XAUUSD">XAUUSD - GOLD</option>
+<option value="XAGUSD">XAGUSD - SILVER</option>
+<option value="BTCUSD">BTCUSD - BITCOIN</option>
+<option value="USTEC">US100 - NASDAQ</option>
+<option value="US30">US30 - DOW JONES</option>
+<option value="USDJPY">USDJPY</option>
+</select>
+<label>Mức giá cần cảnh báo</label>
+<input id="price" type="number" step="any" placeholder="Ví dụ: 4350.00">
+<label>Điều kiện</label>
+<select id="condition">
+<option value="above">Giá chạm hoặc vượt lên</option>
+<option value="below">Giá chạm hoặc xuống dưới</option>
+</select>
+<button class="add" onclick="addAlert()">TẠO CẢNH BÁO</button>
+</section>
+
+<section class="panel">
+<h2>◉ DANH SÁCH CẢNH BÁO</h2>
+<div id="alerts"><div class="empty">Chưa có cảnh báo nào.</div></div>
+</section>
+
+<section class="panel">
+<h2>TRẠNG THÁI HỆ THỐNG</h2>
+<p class="status" id="status">● Giao diện đã sẵn sàng</p>
+<p class="sub">Nguồn giá: Chưa kết nối</p>
+<p class="sub">Thông báo nền iPhone: Chưa cấu hình</p>
+</section>
+</main>
+<footer>FTMO PRICE ALERT · PERSONAL PRICE MONITOR</footer>
+
+<script>
+let alerts = JSON.parse(localStorage.getItem("ftmoAlerts") || "[]");
+
+function save(){
+ localStorage.setItem("ftmoAlerts",JSON.stringify(alerts));
+ render();
+}
+
+function addAlert(){
+ const symbol=document.getElementById("symbol").value;
+ const price=parseFloat(document.getElementById("price").value);
+ const condition=document.getElementById("condition").value;
+ if(!Number.isFinite(price)||price<=0){
+  alert("Vui lòng nhập mức giá hợp lệ.");
+  return;
+ }
+ alerts.push({id:Date.now(),symbol,price,condition,enabled:true});
+ document.getElementById("price").value="";
+ save();
+}
+
+function toggleAlert(id){
+ const a=alerts.find(x=>x.id===id);
+ if(a){a.enabled=!a.enabled;save();}
+}
+
+function deleteAlert(id){
+ alerts=alerts.filter(x=>x.id!==id);
+ save();
+}
+
+function render(){
+ const box=document.getElementById("alerts");
+ if(!alerts.length){
+  box.innerHTML='<div class="empty">Chưa có cảnh báo nào.</div>';
+  return;
+ }
+ box.innerHTML=alerts.map(a=>`
+ <div class="item">
+ <strong>${a.symbol}</strong>
+ <div>Mức giá: ${a.price}</div>
+ <small>${a.condition==="above"?"Chạm hoặc vượt lên":"Chạm hoặc xuống dưới"} · ${a.enabled?"Đang bật":"Đang tắt"}</small>
+ <div class="actions">
+ <button onclick="toggleAlert(${a.id})">${a.enabled?"TẮT":"BẬT"}</button>
+ <button class="del" onclick="deleteAlert(${a.id})">XÓA</button>
+ </div>
+ </div>`).join("");
+}
+
+render();
+</script>
+</body>
+</html>
+```
