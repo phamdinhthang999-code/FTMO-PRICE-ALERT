@@ -101,6 +101,28 @@ footer{text-align:center;color:#64748b;font-size:12px;padding:20px}
 <p class="sub">Thông báo khi ứng dụng đóng hoặc iPhone khóa màn hình: Chưa cấu hình.</p>
 </section>
 
+<section class="panel" id="pushSettings">
+  <h3>FTMO PUSH NOTIFICATION</h3>
+
+  <label for="apiToken">API TOKEN</label>
+  <input
+    id="apiToken"
+    type="password"
+    placeholder="Nhập API_TOKEN Cloudflare"
+    autocomplete="off"
+  >
+
+  <button type="button" id="connectPush">
+    KẾT NỐI THIẾT BỊ NHẬN PUSH
+  </button>
+
+  <button type="button" id="testPush">
+    GỬI THÔNG BÁO THỬ
+  </button>
+
+  <p id="pushStatus">Chưa kết nối Push</p>
+</section>
+
 </main>
 
 <footer>FTMO PRICE ALERT · PERSONAL PRICE MONITOR</footer>
@@ -378,6 +400,183 @@ renderMarket();
 renderAlerts();
 updateAll();
 setInterval(updateAll,INTERVAL);
+</script>
+
+<script>
+const FTMO_PUSH_API = "https://ftmo-price-alert.phamdinhthang999.workers.dev";
+const FTMO_APP_PATH = "/FTMO-PRICE-ALERT/";
+
+let ftmoPushToken = "";
+
+function ftmoSetStatus(message) {
+  document.getElementById("pushStatus").textContent = message;
+}
+
+function ftmoBase64ToBytes(base64) {
+  const padding = "=".repeat((4 - base64.length % 4) % 4);
+  const raw = atob(
+    (base64 + padding).replace(/-/g, "+").replace(/_/g, "/")
+  );
+
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+
+async function ftmoApi(path, method = "GET", data = null) {
+  const response = await fetch(FTMO_PUSH_API + path, {
+    method,
+    headers: {
+      "Authorization": "Bearer " + ftmoPushToken,
+      "Content-Type": "application/json"
+    },
+    body: data === null ? undefined : JSON.stringify(data)
+  });
+
+  const result = await response.json();
+
+  if (!response.ok) {
+    throw new Error(result.error || "HTTP " + response.status);
+  }
+
+  return result;
+}
+
+
+async function ftmoSyncAlerts() {
+  if (!ftmoPushToken) return;
+
+  const remote = await ftmoApi("/api/alerts");
+  const remoteAlerts = Array.isArray(remote.alerts)
+    ? remote.alerts
+    : [];
+
+  const syncedAlerts = alerts.map(a => {
+    const old = remoteAlerts.find(
+      x => String(x.id) === String(a.id)
+    );
+
+    // Trạng thái fired do Worker quản lý.
+    return {
+      id: String(a.id),
+      symbol: a.symbol,
+      price: Number(a.price),
+      condition: a.condition,
+      enabled: Boolean(a.enabled),
+      fired: old ? Boolean(old.fired) : false
+    };
+  });
+
+  return ftmoApi("/api/alerts", "PUT", {
+    alerts: syncedAlerts
+  });
+}
+
+
+async function ftmoConnectPush() {
+  try {
+    const token = document.getElementById("apiToken").value.trim();
+
+    if (!token) {
+      throw new Error("Vui lòng nhập API_TOKEN.");
+    }
+
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+      throw new Error("Trình duyệt không hỗ trợ Web Push.");
+    }
+
+    ftmoPushToken = token;
+    ftmoSetStatus("Đang kết nối Cloudflare...");
+
+    const configResponse = await fetch(FTMO_PUSH_API + "/api/config");
+    if (!configResponse.ok) {
+      throw new Error("Không lấy được VAPID Public Key.");
+    }
+
+    const config = await configResponse.json();
+    if (!config.publicKey) {
+      throw new Error("Thiếu VAPID Public Key.");
+    }
+
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      throw new Error("Bạn chưa cấp quyền thông báo.");
+    }
+
+    const registration = await navigator.serviceWorker.register(
+      FTMO_APP_PATH + "service-worker.js",
+      { scope: FTMO_APP_PATH }
+    );
+
+    await navigator.serviceWorker.ready;
+
+    let subscription = await registration.pushManager.getSubscription();
+
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: ftmoBase64ToBytes(config.publicKey)
+      });
+    }
+
+    await ftmoApi("/api/subscribe", "POST", subscription.toJSON());
+
+    await ftmoSyncAlerts();
+
+    ftmoSetStatus("ĐÃ KẾT NỐI PUSH THÀNH CÔNG");
+    alert("Đã đăng ký thiết bị nhận FTMO Push!");
+  } catch (error) {
+    ftmoSetStatus("LỖI: " + error.message);
+    alert("Kết nối Push thất bại: " + error.message);
+  }
+}
+
+async function ftmoTestPush() {
+  try {
+    if (!ftmoPushToken) {
+      throw new Error("Hãy kết nối Push trước.");
+    }
+
+    ftmoSetStatus("Đang gửi thông báo thử...");
+
+    const result = await ftmoApi("/api/test-push", "POST", {});
+
+    ftmoSetStatus(
+      "Đã gửi: " + result.sent + " | Đã xóa: " + result.removed
+    );
+
+    alert(
+      "Kết quả Test Push:\nĐã gửi: " +
+      result.sent +
+      "\nĐã xóa: " +
+      result.removed
+    );
+  } catch (error) {
+    ftmoSetStatus("LỖI: " + error.message);
+    alert("Test Push thất bại: " + error.message);
+  }
+}
+
+document.getElementById("connectPush").addEventListener(
+  "click",
+  ftmoConnectPush
+);
+
+document.getElementById("testPush").addEventListener(
+  "click",
+  ftmoTestPush
+);
+
+// Tự động đồng bộ khi người dùng thêm, sửa hoặc xóa cảnh báo.
+const ftmoOriginalSave = save;
+
+save = function() {
+  ftmoOriginalSave();
+
+  if (ftmoPushToken) {
+    ftmoSyncAlerts().catch(error => {
+      ftmoSetStatus("Lỗi đồng bộ: " + error.message);
+    });
+  }
+};
 </script>
 
 </body>
